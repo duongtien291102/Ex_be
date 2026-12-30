@@ -1,0 +1,63 @@
+name: Deploy Ex_be to VPS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-ex-be
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure SSH key
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${{ secrets.VPS_PORT || '22' }}" -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Sync backend code to VPS (preserve .env, data/, .venv/)
+        run: |
+          rsync -avz --delete \
+            --exclude='.git' \
+            --exclude='.github' \
+            --exclude='.env' \
+            --exclude='.venv' \
+            --exclude='data' \
+            --exclude='__pycache__' \
+            --exclude='*.pyc' \
+            --exclude='.requirements.sha256' \
+            -e "ssh -i ~/.ssh/id_deploy -p ${{ secrets.VPS_PORT || '22' }} -o StrictHostKeyChecking=yes" \
+            ./ "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:/var/www/ex_be/"
+
+      - name: Install deps if changed, restart service, and verify health
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${{ secrets.VPS_PORT || '22' }}" -o StrictHostKeyChecking=yes \
+            "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" '
+              set -e
+              cd /var/www/ex_be
+              NEW_HASH=$(sha256sum requirements.txt | awk "{print \$1}")
+              OLD_HASH=$(cat .requirements.sha256 2>/dev/null || true)
+              if [ "$NEW_HASH" != "$OLD_HASH" ]; then
+                echo "requirements.txt changed -> installing..."
+                .venv/bin/pip install --no-cache-dir -r requirements.txt
+                echo "$NEW_HASH" > .requirements.sha256
+              else
+                echo "requirements.txt unchanged -> skipping pip install"
+              fi
+              systemctl restart ex-be
+              sleep 2
+              systemctl is-active ex-be
+              curl -sf http://127.0.0.1:3012/api/health
+              echo ""
+            '
