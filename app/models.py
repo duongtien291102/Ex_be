@@ -118,3 +118,21 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(60), index=True)
     detail: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class QuoteAttachment(Base):
+    """Metadata file gốc lưu trên Cloudflare R2 (không lưu nội dung file trên VPS/SQLite)."""
+
+    __tablename__ = "quote_attachments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    quote_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("quotes.id", ondelete="SET NULL"), nullable=True, index=True)
+    uploaded_by_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    original_filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(120), default="application/octet-stream")
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    r2_key: Mapped[str] = mapped_column(String(512), unique=True, index=True)
+    source_type: Mapped[str] = mapped_column(String(40), default="document")  # schematic | document | excel_template | catalog_excel | other
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    uploader: Mapped["User | None"] = relationship("User", foreign_keys=[uploaded_by_id])

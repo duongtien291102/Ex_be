@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import Base, SessionLocal, engine
-from app.routers import auth, catalog, quotes
+from app.routers import attachments, auth, catalog, quotes
 from app.services.auth_service import seed_default_users
 
 
@@ -37,6 +37,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(catalog.router)
 app.include_router(quotes.router)
+app.include_router(attachments.router)
 
 
 @app.get("/api/health", tags=["System"])
@@ -54,4 +55,5 @@ def health_check():
         "ai_configured": provider is not None,
         "ai_provider": provider or "none",
         "ai_model": model_name,
+        "r2_configured": settings.r2_configured,
     }
