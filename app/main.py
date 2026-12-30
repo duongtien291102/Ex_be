@@ -14,7 +14,6 @@ async def lifespan(_app: FastAPI):
     db = SessionLocal()
     try:
         seed_default_users(db)
-        catalog.seed_default_catalog_if_empty(db)
     finally:
         db.close()
     yield
