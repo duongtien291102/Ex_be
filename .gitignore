@@ -1,0 +1,21 @@
+# Python
+.venv/
+venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Secrets & local database (KHÔNG đẩy lên Git)
+.env
+.env.*
+!.env.example
+data/*.db
+data/*.sqlite3
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
