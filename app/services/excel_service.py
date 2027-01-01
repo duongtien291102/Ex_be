@@ -1,7 +1,9 @@
+import copy
 import io
 import re
 from collections import OrderedDict
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from openpyxl import Workbook, load_workbook
@@ -11,6 +13,8 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from app.schemas import DraftQuoteItem, ExcelSheetInfo, QuoteSummaryNumbers
 from app.services.matcher_service import normalize_text
+
+TUAN_ANH_TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "tuan_anh_template.xlsx"
 
 THIN_SIDE = Side(style="thin", color="CBD5E1")
 BORDER_ALL = Border(left=THIN_SIDE, right=THIN_SIDE, top=THIN_SIDE, bottom=THIN_SIDE)
@@ -342,6 +346,103 @@ def _write_quote_detail_sheet(
     return {"sum_row": sum_row, "disc_row": disc_row, "vat_row": vat_row, "grand_row": grand_row}
 
 
+def _copy_cell_style(src, dst) -> None:
+    if src.has_style:
+        dst.font = copy.copy(src.font)
+        dst.fill = copy.copy(src.fill)
+        dst.border = copy.copy(src.border)
+        dst.alignment = copy.copy(src.alignment)
+        dst.number_format = src.number_format
+
+
+def _populate_tuan_anh_sheet(
+    ws: Worksheet,
+    quote_code: str,
+    title: str,
+    customer_name: str,
+    customer_contact: str,
+    items: list[DraftQuoteItem],
+    vat_percent: float,
+) -> dict[str, int]:
+    """Điền dữ liệu báo giá vào đúng mẫu Công ty Cơ điện Tuấn Anh (giữ nguyên logo, MST, điều khoản thanh toán)."""
+    ws["B8"] = (title or "BÁO GIÁ SẢN PHẨM").upper()
+    ws["B10"] = f"Khách hàng : {customer_name or ''}".rstrip()
+    ws["B14"] = f"Tel: {customer_contact or ''}".rstrip()
+    ws["D10"] = f"Ngày báo giá: {datetime.now().strftime('%d/%m/%Y')} ({quote_code})"
+
+    start_row = 19
+    template_item_rows = 3  # R19..R21 trong file mẫu
+    target_rows = max(len(items), 1)
+    delta = target_rows - template_item_rows
+
+    # Lưu và bỏ merge cho các dòng từ R22 trở xuống trước khi thêm/bớt dòng
+    lower_merges: list[tuple[int, int, int, int]] = []
+    for rng in list(ws.merged_cells.ranges):
+        if rng.min_row >= 22:
+            lower_merges.append((rng.min_row, rng.min_col, rng.max_row, rng.max_col))
+            ws.unmerge_cells(str(rng))
+
+    # Lưu style mẫu của dòng 19
+    sample_styles = [ws.cell(row=start_row, column=c) for c in range(2, 9)]
+    sample_height = ws.row_dimensions[start_row].height or 24
+
+    if delta > 0:
+        ws.insert_rows(22, amount=delta)
+    elif delta < 0:
+        ws.delete_rows(19 + target_rows, amount=-delta)
+
+    # Khôi phục merge các dòng tổng kết & điều khoản ở vị trí mới
+    for r1, c1, r2, c2 in lower_merges:
+        ws.merge_cells(start_row=r1 + delta, start_column=c1, end_row=r2 + delta, end_column=c2)
+
+    # Ghi từng dòng vật tư
+    for idx, item in enumerate(items, start=1):
+        r = start_row + idx - 1
+        ws.row_dimensions[r].height = max(sample_height, 24)
+        for col_offset, src_cell in enumerate(sample_styles):
+            _copy_cell_style(src_cell, ws.cell(row=r, column=2 + col_offset))
+
+        desc = item.name if not item.spec or item.spec.lower() in item.name.lower() else f"{item.name} ({item.spec})"
+        ws.cell(row=r, column=2, value=idx).alignment = Alignment(horizontal="center", vertical="center")
+        ws.cell(row=r, column=3, value=desc).alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        ws.cell(row=r, column=4, value=item.unit or "Cái").alignment = Alignment(horizontal="center", vertical="center")
+
+        c_qty = ws.cell(row=r, column=5, value=item.quantity)
+        c_qty.number_format = "#,##0.##"
+        c_qty.alignment = Alignment(horizontal="right", vertical="center")
+
+        c_price = ws.cell(row=r, column=6, value=item.unit_price)
+        c_price.number_format = "#,##0"
+        c_price.alignment = Alignment(horizontal="right", vertical="center")
+
+        c_total = ws.cell(row=r, column=7, value=f"=E{r}*F{r}")
+        c_total.number_format = "#,##0"
+        c_total.alignment = Alignment(horizontal="right", vertical="center")
+
+        ws.cell(row=r, column=8, value=item.note or "").alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+
+    end_row = start_row + target_rows - 1
+    sum_row = end_row + 1
+    vat8_row = sum_row + 1
+    vat10_row = sum_row + 2
+    grand_row = sum_row + 3
+
+    ws.cell(row=sum_row, column=7, value=f"=SUM(G{start_row}:G{end_row})" if items else 0).number_format = "#,##0"
+    if abs(vat_percent - 8.0) < 0.01:
+        ws.cell(row=vat8_row, column=7, value=f"=ROUND(G{sum_row}*0.08,0)").number_format = "#,##0"
+        ws.cell(row=vat10_row, column=7, value=0).number_format = "#,##0"
+    elif vat_percent <= 0:
+        ws.cell(row=vat8_row, column=7, value=0).number_format = "#,##0"
+        ws.cell(row=vat10_row, column=7, value=0).number_format = "#,##0"
+    else:
+        ws.cell(row=vat8_row, column=7, value=0).number_format = "#,##0"
+        ws.cell(row=vat10_row, column=7, value=f"=ROUND(G{sum_row}*{vat_percent / 100.0},0)").number_format = "#,##0"
+
+    ws.cell(row=grand_row, column=7, value=f"=G{sum_row}+G{vat8_row}+G{vat10_row}").number_format = "#,##0"
+
+    return {"sum_row": sum_row, "vat8_row": vat8_row, "vat10_row": vat10_row, "grand_row": grand_row}
+
+
 def export_quote_to_xlsx(
     quote_code: str,
     title: str,
@@ -351,7 +452,10 @@ def export_quote_to_xlsx(
     items: list[DraftQuoteItem],
     summary: QuoteSummaryNumbers,
 ) -> bytes:
-    """Xuất file Excel báo giá hỗ trợ nhiều sheet. Nếu có >= 2 sheet tự tạo sheet TongHop liên kết công thức xuyên sheet."""
+    """
+    Xuất file Excel báo giá theo đúng mẫu Công ty Cơ điện Tuấn Anh (giữ logo, MST, điều khoản thanh toán).
+    Hỗ trợ nhiều sheet và tự động tạo sheet TongHop công thức xuyên sheet khi có >= 2 sheet.
+    """
     grouped: OrderedDict[str, list[DraftQuoteItem]] = OrderedDict()
     for item in items:
         s_name = (item.sheet_name or "Báo giá chính").strip() or "Báo giá chính"
@@ -360,110 +464,113 @@ def export_quote_to_xlsx(
     if not grouped:
         grouped["Báo giá chính"] = []
 
-    wb = Workbook()
-    used_titles: set[str] = set()
+    if TUAN_ANH_TEMPLATE_PATH.exists():
+        wb = load_workbook(TUAN_ANH_TEMPLATE_PATH)
+        for hidden_name in list(wb.sheetnames):
+            if wb[hidden_name].sheet_state != "visible":
+                del wb[hidden_name]
+        wb.active = 0
+        base_ws = wb.worksheets[0]
+        used_titles: set[str] = set()
 
-    if len(grouped) == 1:
-        only_name, only_items = next(iter(grouped.items()))
-        ws = wb.active
-        ws.title = sanitize_sheet_title(only_name, used_titles)
-        _write_quote_detail_sheet(
-            ws=ws,
-            quote_code=quote_code,
-            title=title,
-            sheet_subtitle="",
-            customer_name=customer_name,
-            customer_contact=customer_contact,
-            notes=notes,
-            items=only_items,
-            discount_percent=summary.discount_percent,
-            vat_percent=summary.vat_percent,
-        )
-    else:
-        # Sheet 1: Bảng tổng hợp xuyên sheet
-        summary_ws = wb.active
-        summary_ws.title = "TongHop"
-        used_titles.add("TongHop")
-
-        detail_refs: list[tuple[str, int, dict[str, int]]] = []
-        for raw_sheet_name, sheet_items in grouped.items():
-            safe_title = sanitize_sheet_title(raw_sheet_name, used_titles)
-            used_titles.add(safe_title)
-            ws = wb.create_sheet(title=safe_title)
-            refs = _write_quote_detail_sheet(
-                ws=ws,
+        if len(grouped) == 1:
+            only_name, only_items = next(iter(grouped.items()))
+            base_ws.title = sanitize_sheet_title(only_name, used_titles)
+            _populate_tuan_anh_sheet(
+                ws=base_ws,
                 quote_code=quote_code,
                 title=title,
-                sheet_subtitle=raw_sheet_name,
                 customer_name=customer_name,
                 customer_contact=customer_contact,
-                notes=notes,
-                items=sheet_items,
-                discount_percent=summary.discount_percent,
+                items=only_items,
                 vat_percent=summary.vat_percent,
             )
-            detail_refs.append((safe_title, len(sheet_items), refs))
+        else:
+            summary_ws = wb.create_sheet(title="TongHop", index=0)
+            used_titles.add("TongHop")
+            detail_refs: list[tuple[str, int, dict[str, int]]] = []
 
-        # Populate TongHop sheet
-        summary_ws.merge_cells("A1:G1")
-        summary_ws["A1"] = f"TỔNG HỢP {title.upper()}"
-        summary_ws["A1"].font = Font(name="Calibri", size=16, bold=True, color="0F172A")
-        summary_ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
-        summary_ws.row_dimensions[1].height = 30
+            for idx_s, (raw_sheet_name, sheet_items) in enumerate(grouped.items()):
+                ws = base_ws if idx_s == 0 else wb.copy_worksheet(base_ws)
+                safe_title = sanitize_sheet_title(raw_sheet_name, used_titles)
+                used_titles.add(safe_title)
+                ws.title = safe_title
+                refs = _populate_tuan_anh_sheet(
+                    ws=ws,
+                    quote_code=quote_code,
+                    title=f"{title} — {raw_sheet_name}",
+                    customer_name=customer_name,
+                    customer_contact=customer_contact,
+                    items=sheet_items,
+                    vat_percent=summary.vat_percent,
+                )
+                detail_refs.append((safe_title, len(sheet_items), refs))
 
-        summary_ws["A2"] = "Mã báo giá:"
-        summary_ws["B2"] = quote_code
-        summary_ws["E2"] = "Ngày lập:"
-        summary_ws["F2"] = datetime.now().strftime("%d/%m/%Y")
-        summary_ws["A3"] = "Khách hàng:"
-        summary_ws["B3"] = customer_name or "Quý Khách hàng"
-        summary_ws["E3"] = "Liên hệ:"
-        summary_ws["F3"] = customer_contact or "-"
+            summary_ws.merge_cells("A1:F1")
+            summary_ws["A1"] = f"TỔNG HỢP {title.upper()}"
+            summary_ws["A1"].font = Font(name="Calibri", size=15, bold=True, color="0F172A")
+            summary_ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+            summary_ws.row_dimensions[1].height = 28
+            summary_ws["A2"] = f"Mã báo giá: {quote_code}"
+            summary_ws["D2"] = f"Khách hàng: {customer_name or 'Quý Khách hàng'}"
 
-        headers = ["STT", "Tên Sheet / Hạng mục", "Số dòng", "Tiền hàng (VNĐ)", "Chiết khấu (VNĐ)", "VAT (VNĐ)", "Thành tiền (VNĐ)"]
-        for c_i, h in enumerate(headers, start=1):
-            cell = summary_ws.cell(row=5, column=c_i, value=h)
-            cell.font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-            cell.fill = HEADER_FILL
-            cell.alignment = Alignment(horizontal="center", vertical="center")
-            cell.border = BORDER_ALL
-        summary_ws.row_dimensions[5].height = 26
-
-        start_r = 6
-        for idx, (sheet_title, count_items, refs) in enumerate(detail_refs, start=1):
-            r = start_r + idx - 1
-            quoted_sheet = f"'{sheet_title}'"
-            summary_ws.cell(row=r, column=1, value=idx).alignment = Alignment(horizontal="center")
-            summary_ws.cell(row=r, column=2, value=sheet_title)
-            summary_ws.cell(row=r, column=3, value=count_items).alignment = Alignment(horizontal="right")
-            summary_ws.cell(row=r, column=4, value=f"={quoted_sheet}!I{refs['sum_row']}").number_format = "#,##0"
-            summary_ws.cell(row=r, column=5, value=f"={quoted_sheet}!I{refs['disc_row']}").number_format = "#,##0"
-            summary_ws.cell(row=r, column=6, value=f"={quoted_sheet}!I{refs['vat_row']}").number_format = "#,##0"
-            summary_ws.cell(row=r, column=7, value=f"={quoted_sheet}!I{refs['grand_row']}").number_format = "#,##0"
-            for c_i in range(1, 8):
-                cell = summary_ws.cell(row=r, column=c_i)
+            headers = ["STT", "Tên Sheet / Hạng mục", "Số dòng", "Trước thuế (VNĐ)", "Thuế GTGT (VNĐ)", "Sau thuế (VNĐ)"]
+            for c_i, h in enumerate(headers, start=1):
+                cell = summary_ws.cell(row=4, column=c_i, value=h)
+                cell.font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+                cell.fill = HEADER_FILL
+                cell.alignment = Alignment(horizontal="center", vertical="center")
                 cell.border = BORDER_ALL
-                cell.font = Font(name="Calibri", size=11)
-            summary_ws.row_dimensions[r].height = 22
 
-        end_r = start_r + len(detail_refs) - 1
-        tot_r = end_r + 1
-        summary_ws.merge_cells(start_row=tot_r, start_column=1, end_row=tot_r, end_column=3)
-        summary_ws.cell(row=tot_r, column=1, value="TỔNG CỘNG TOÀN BỘ CÁC SHEET").alignment = Alignment(horizontal="right", vertical="center")
-        summary_ws.cell(row=tot_r, column=1).font = Font(name="Calibri", size=12, bold=True, color="065F46")
-        for col_i, col_letter in [(4, "D"), (5, "E"), (6, "F"), (7, "G")]:
-            cell = summary_ws.cell(row=tot_r, column=col_i, value=f"=SUM({col_letter}{start_r}:{col_letter}{end_r})")
-            cell.number_format = "#,##0"
-            cell.font = Font(name="Calibri", size=12, bold=True, color="065F46")
-        for col_i in range(1, 8):
-            cell = summary_ws.cell(row=tot_r, column=col_i)
-            cell.border = BORDER_ALL
-            cell.fill = TOTAL_FILL
-        summary_ws.row_dimensions[tot_r].height = 26
+            start_r = 5
+            for idx, (sheet_title, count_items, refs) in enumerate(detail_refs, start=1):
+                r = start_r + idx - 1
+                q_sheet = f"'{sheet_title}'"
+                summary_ws.cell(row=r, column=1, value=idx).alignment = Alignment(horizontal="center")
+                summary_ws.cell(row=r, column=2, value=sheet_title)
+                summary_ws.cell(row=r, column=3, value=count_items).alignment = Alignment(horizontal="right")
+                summary_ws.cell(row=r, column=4, value=f"={q_sheet}!G{refs['sum_row']}").number_format = "#,##0"
+                summary_ws.cell(row=r, column=5, value=f"={q_sheet}!G{refs['vat8_row']}+{q_sheet}!G{refs['vat10_row']}").number_format = "#,##0"
+                summary_ws.cell(row=r, column=6, value=f"={q_sheet}!G{refs['grand_row']}").number_format = "#,##0"
+                for c_i in range(1, 7):
+                    summary_ws.cell(row=r, column=c_i).border = BORDER_ALL
 
-        for col_i, w in enumerate([7, 30, 12, 20, 18, 18, 22], start=1):
-            summary_ws.column_dimensions[get_column_letter(col_i)].width = w
+            end_r = start_r + len(detail_refs) - 1
+            tot_r = end_r + 1
+            summary_ws.merge_cells(start_row=tot_r, start_column=1, end_row=tot_r, end_column=3)
+            summary_ws.cell(row=tot_r, column=1, value="TỔNG CỘNG TOÀN BỘ CÁC SHEET").font = Font(name="Calibri", size=11, bold=True, color="065F46")
+            for col_i, col_l in [(4, "D"), (5, "E"), (6, "F")]:
+                c = summary_ws.cell(row=tot_r, column=col_i, value=f"=SUM({col_l}{start_r}:{col_l}{end_r})")
+                c.number_format = "#,##0"
+                c.font = Font(name="Calibri", size=11, bold=True, color="065F46")
+            for col_i in range(1, 7):
+                summary_ws.cell(row=tot_r, column=col_i).border = BORDER_ALL
+                summary_ws.cell(row=tot_r, column=col_i).fill = TOTAL_FILL
+            for col_i, w in enumerate([7, 30, 12, 20, 18, 22], start=1):
+                summary_ws.column_dimensions[get_column_letter(col_i)].width = w
 
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    # Fallback nếu không có file mẫu
+    wb = Workbook()
+    used_titles = set()
+    only_name, only_items = next(iter(grouped.items()))
+    ws = wb.active
+    ws.title = sanitize_sheet_title(only_name, used_titles)
+    _write_quote_detail_sheet(
+        ws=ws,
+        quote_code=quote_code,
+        title=title,
+        sheet_subtitle="",
+        customer_name=customer_name,
+        customer_contact=customer_contact,
+        notes=notes,
+        items=only_items,
+        discount_percent=summary.discount_percent,
+        vat_percent=summary.vat_percent,
+    )
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

@@ -136,3 +136,24 @@ class QuoteAttachment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     uploader: Mapped["User | None"] = relationship("User", foreign_keys=[uploaded_by_id])
+
+
+class PricingConfig(Base):
+    """Cấu hình đơn giá gia công vnđ/kg theo công thức Bao_gia_v6.0 và thông tin liên hệ mẫu báo giá."""
+
+    __tablename__ = "pricing_configs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    mc_per_kg: Mapped[float] = mapped_column(Float, default=23000.0)
+    mc_fitting_per_kg: Mapped[float] = mapped_column(Float, default=30000.0)
+    tc_per_kg: Mapped[float] = mapped_column(Float, default=22000.0)
+    tc_cover_per_kg: Mapped[float] = mapped_column(Float, default=22000.0)
+    tc_fitting_per_kg: Mapped[float] = mapped_column(Float, default=35000.0)
+    vt_per_kg: Mapped[float] = mapped_column(Float, default=45000.0)
+    hot_dip_galv_multiplier: Mapped[float] = mapped_column(Float, default=1.35)
+    inox_multiplier: Mapped[float] = mapped_column(Float, default=2.8)
+    default_length_mm: Mapped[float] = mapped_column(Float, default=2500.0)
+    steel_density: Mapped[float] = mapped_column(Float, default=7.85)
+    sender_contact_name: Mapped[str] = mapped_column(String(120), default="Mr. Bình")
+    sender_phone: Mapped[str] = mapped_column(String(60), default="0335 773 880")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

@@ -29,6 +29,7 @@ from app.services.auth_service import get_current_user, log_audit, require_admin
 from app.services.excel_service import export_quote_to_xlsx, fill_existing_workbook_xlsx
 from app.services.matcher_service import match_extracted_items
 from app.services.pricing_service import calculate_quote
+from app.services.v6_pricing_service import get_or_create_pricing_config
 
 router = APIRouter(prefix="/api/quotes", tags=["Quotes (Báo giá AI)"])
 
@@ -94,7 +95,8 @@ async def parse_message_quote(
         payload.message, target_sheet=payload.target_sheet
     )
     catalog = db.query(PriceItem).all()
-    matched = match_extracted_items(raw_items, catalog, default_sheet=payload.target_sheet)
+    pricing_cfg = get_or_create_pricing_config(db)
+    matched = match_extracted_items(raw_items, catalog, default_sheet=payload.target_sheet, pricing_config=pricing_cfg)
     priced_items, summary = calculate_quote(
         matched,
         discount_percent=payload.discount_percent,
@@ -143,7 +145,8 @@ async def parse_schematic_quote(
         extra_instructions=extra_instructions,
     )
     catalog = db.query(PriceItem).all()
-    matched = match_extracted_items(raw_items, catalog, default_sheet=target_sheet)
+    pricing_cfg = get_or_create_pricing_config(db)
+    matched = match_extracted_items(raw_items, catalog, default_sheet=target_sheet, pricing_config=pricing_cfg)
     priced_items, summary = calculate_quote(
         matched,
         discount_percent=discount_percent,
@@ -192,7 +195,8 @@ async def parse_document_photos(
         extra_instructions=extra_instructions,
     )
     catalog = db.query(PriceItem).all()
-    matched = match_extracted_items(raw_items, catalog, default_sheet=target_sheet)
+    pricing_cfg = get_or_create_pricing_config(db)
+    matched = match_extracted_items(raw_items, catalog, default_sheet=target_sheet, pricing_config=pricing_cfg)
     priced_items, summary = calculate_quote(
         matched,
         discount_percent=discount_percent,

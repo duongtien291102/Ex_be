@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import Base, SessionLocal, engine
-from app.routers import attachments, auth, catalog, quotes
+from app.routers import attachments, auth, catalog, pricing_config, quotes
 from app.services.auth_service import seed_default_users
 
 
@@ -21,8 +21,8 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.2.0",
-    description="API lập báo giá thông minh dùng Gemini API: tin nhắn, sơ đồ nguyên lý, chụp giấy tờ ngoài, Excel nhiều sheet và kiểm soát Admin tổng.",
+    version="0.3.0",
+    description="API lập báo giá thông minh dùng Gemini API + Công thức Bao_gia_v6.0 + Form Cơ điện Tuấn Anh.",
     lifespan=lifespan,
 )
 
@@ -36,6 +36,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(catalog.router)
+app.include_router(pricing_config.router)
 app.include_router(quotes.router)
 app.include_router(attachments.router)
 

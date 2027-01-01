@@ -54,11 +54,15 @@ def match_extracted_items(
     raw_items: list[dict],
     catalog: list[PriceItem],
     default_sheet: str = "Báo giá chính",
+    pricing_config: object | None = None,
 ) -> list[DraftQuoteItem]:
-    """Khớp danh sách thiết bị đã bóc tách với bảng kê giá, giữ tên sheet và hỗ trợ đơn giá đọc trực tiếp từ giấy tờ."""
+    """Khớp danh sách thiết bị với Kho giá và tự động tính đơn giá bằng công thức Bao_gia_v6.0 (Máng/Thang/Phụ kiện/Vỏ tủ)."""
+    from app.services.v6_pricing_service import resolve_v6_pricing_for_raw_items
+
+    v6_map = resolve_v6_pricing_for_raw_items(raw_items, pricing_config) if pricing_config is not None else {}
     results: list[DraftQuoteItem] = []
 
-    for raw in raw_items:
+    for idx, raw in enumerate(raw_items):
         sheet_name = str(raw.get("sheet_name") or default_sheet).strip() or default_sheet
         raw_name = str(raw.get("name") or "").strip()
         raw_spec = str(raw.get("spec") or "").strip()
@@ -109,6 +113,30 @@ def match_extracted_items(
             )
             for score, item in top_matches
         ]
+
+        # Nếu sản phẩm thuộc diện tính công thức Bao_gia_v6.0 (Máng/Thang/Phụ kiện/Vỏ tủ) và không có mã khớp tuyệt đối >= 95 trong kho
+        v6_hit = v6_map.get(idx)
+        if v6_hit and explicit_price is None and (not top_matches or top_matches[0][0] < 95.0):
+            results.append(
+                DraftQuoteItem(
+                    sheet_name=sheet_name,
+                    price_item_id=None,
+                    item_code=v6_hit.code,
+                    raw_text=raw_text,
+                    name=raw_name or raw_text,
+                    spec=raw_spec,
+                    brand=raw_brand or "Cơ điện Tuấn Anh",
+                    unit=raw_unit or v6_hit.recommended_unit or "Cái",
+                    quantity=qty,
+                    unit_price=v6_hit.unit_price,
+                    line_total=round(qty * v6_hit.unit_price, 2),
+                    match_status="exact",
+                    match_score=96.0,
+                    note=f"{note} | {v6_hit.note}".strip(" |") if note else v6_hit.note,
+                    suggestions=suggestions,
+                )
+            )
+            continue
 
         if top_matches and top_matches[0][0] >= 78.0:
             best_score, best = top_matches[0]
