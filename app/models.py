@@ -98,6 +98,7 @@ class QuoteItem(Base):
     unit: Mapped[str] = mapped_column(String(40), default="Cái")
     quantity: Mapped[float] = mapped_column(Float, default=1.0)
     unit_price: Mapped[float] = mapped_column(Float, default=0.0)
+    vat_rate: Mapped[float] = mapped_column(Float, default=10.0)
     line_total: Mapped[float] = mapped_column(Float, default=0.0)
     match_status: Mapped[str] = mapped_column(String(20), default="unmatched")  # exact | suggested | unmatched
     match_score: Mapped[float] = mapped_column(Float, default=0.0)

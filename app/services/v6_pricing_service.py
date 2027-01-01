@@ -281,6 +281,7 @@ class V6PriceResult:
     unit_price: float
     note: str
     recommended_unit: str | None = None
+    vat_rate: float | None = None
 
 
 def _default_thickness(w: float, h: float) -> float:
@@ -414,8 +415,35 @@ def resolve_v6_pricing_for_raw_items(
     results: dict[int, V6PriceResult] = {}
     for meta in parsed_meta:
         idx = meta["idx"]
+        norm = meta["norm"]
         kind = meta["kind"]
         w, h, d = meta["w"], meta["h"], meta["d"]
+
+        # Nhận diện combo Thanh nối + 6 Ecu + bulong M6 (như dòng 5 photo-3.jpg) hoặc bộ Ecu + bulong (VAT 8%)
+        has_splice = any(k in norm for k in ("thanh noi", "noi mang", "noi thang", "noi h"))
+        has_bolt = any(k in norm for k in ("ecu", "bulong", "bu long", "bulon"))
+        if has_splice and has_bolt:
+            m_bolt_cnt = re.search(r"(\d+)\s*(?:ecu|bulon|bu\s*long)", norm)
+            bolt_cnt = int(m_bolt_cnt.group(1)) if m_bolt_cnt else 6
+            combo_price = 10000.0 + bolt_cnt * 700.0
+            results[idx] = V6PriceResult(
+                code="PK-NOI-H100-BO",
+                unit_price=combo_price,
+                note=f"Combo Thanh nối (10,000đ) + {bolt_cnt} bộ Ecu+bulong M6 ({bolt_cnt}×700đ)",
+                recommended_unit="Cái",
+                vat_rate=10.0,
+            )
+            continue
+        if has_bolt and not has_splice and ("ecu" in norm and ("bulon" in norm or "bu long" in norm)):
+            results[idx] = V6PriceResult(
+                code="OC-BO-M6",
+                unit_price=700.0,
+                note="Bảng giá OC (v6.0): Bộ Ecu + bulong M6 mạ kẽm (VAT 8%)",
+                recommended_unit="Bộ",
+                vat_rate=8.0,
+            )
+            continue
+
         if not kind or not w or not h:
             continue
 
@@ -436,6 +464,7 @@ def resolve_v6_pricing_for_raw_items(
                     unit_price=res["unit_price"],
                     note=f"Công thức v6.0: Phụ kiện máng ({ft}) {int(w)}×{int(h)}×{t:g}mm {cover_txt} ({surf_label}, {res['weight_kg']}kg @ {rate:,.0f}đ/kg)",
                     recommended_unit="Cái",
+                    vat_rate=10.0,
                 )
             else:
                 rate = cfg.mc_per_kg * surf_mult
@@ -449,6 +478,7 @@ def resolve_v6_pricing_for_raw_items(
                     unit_price=unit_price,
                     note=f"Công thức v6.0: Máng cáp {int(w)}×{int(h)}×{t:g}mm {cover_txt} ({surf_label}, {res['weight_per_m']}kg/m @ {rate:,.0f}đ/kg)",
                     recommended_unit="Cây" if is_per_set else "m",
+                    vat_rate=10.0,
                 )
 
         elif kind == "TC":
@@ -463,6 +493,7 @@ def resolve_v6_pricing_for_raw_items(
                     unit_price=res["unit_price"],
                     note=f"Công thức v6.0: Phụ kiện thang ({ft}) {int(w)}×{int(h)}×{t:g}mm {cover_txt} ({surf_label}, {res['weight_kg']}kg @ {rate:,.0f}đ/kg)",
                     recommended_unit="Cái",
+                    vat_rate=10.0,
                 )
             else:
                 rate = cfg.tc_per_kg * surf_mult
@@ -484,6 +515,7 @@ def resolve_v6_pricing_for_raw_items(
                     unit_price=unit_price,
                     note=f"Công thức v6.0: Thang cáp {int(w)}×{int(h)}×{t:g}mm {cover_txt} ({surf_label}, {res['weight_per_m']}kg/m @ {rate:,.0f}đ/kg)",
                     recommended_unit="Cây" if is_per_set else "m",
+                    vat_rate=10.0,
                 )
 
         elif kind == "VT" and d:
@@ -505,6 +537,84 @@ def resolve_v6_pricing_for_raw_items(
                 unit_price=res["unit_price"],
                 note=f"Công thức v6.0: Vỏ tủ {int(w)}×{int(h)}×{int(d)}×{t:g}mm ({surf_label}, ~{res['weight_kg']}kg @ {rate:,.0f}đ/kg)",
                 recommended_unit="Vỏ",
+                vat_rate=10.0,
             )
 
     return results
+
+
+def generate_auto_accessories(items: list[Any], default_length_m: float = 2.5) -> list[Any]:
+    """
+    Tự động sinh dòng phụ kiện Thanh nối (=SL/2.5*2, VAT 10%) và Ecu + bulong M6 (=SL_nối*6, VAT 8%)
+    theo đúng quy chuẩn mẫu báo giá Cơ điện Tuấn Anh cho các sheet có máng/thang thẳng nhưng chưa có thanh nối.
+    """
+    from app.schemas import DraftQuoteItem
+
+    parsed_items = [it if isinstance(it, DraftQuoteItem) else DraftQuoteItem.model_validate(it) for it in items]
+    sheets_with_splice: set[str] = set()
+    for it in parsed_items:
+        norm = normalize_text(f"{it.name} {it.spec}")
+        if any(k in norm for k in ("thanh noi", "noi h", "noi mang", "noi thang")):
+            sheets_with_splice.add(it.sheet_name)
+
+    output: list[DraftQuoteItem] = []
+    splice_by_sheet_h: dict[tuple[str, int], int] = {}
+
+    for it in parsed_items:
+        output.append(it)
+        if it.sheet_name in sheets_with_splice:
+            continue
+        norm = normalize_text(f"{it.name} {it.spec} {it.item_code}")
+        is_tray_or_ladder = any(k in norm for k in ("mang cap", "thang cap", "mc ", "tc "))
+        is_fitting = _detect_fitting_type(norm) is not None
+        if is_tray_or_ladder and not is_fitting:
+            _w, h, _d, _t = _parse_dimensions(norm)
+            h_int = int(h) if h else 100
+            unit_norm = normalize_text(it.unit)
+            meters = it.quantity * default_length_m if unit_norm in ("cay", "bo") else it.quantity
+            splice_qty = max(int(math.ceil(meters / default_length_m) * 2), 2)
+            key = (it.sheet_name, h_int)
+            splice_by_sheet_h[key] = splice_by_sheet_h.get(key, 0) + splice_qty
+
+    for (sheet_name, h_int), total_splices in splice_by_sheet_h.items():
+        bolts_qty = total_splices * 6
+        output.append(
+            DraftQuoteItem(
+                sheet_name=sheet_name,
+                price_item_id=None,
+                item_code=f"PK-NOI-H{h_int}",
+                raw_text="Tự sinh theo mét dài thang/máng",
+                name=f"Nối H{h_int}",
+                spec=f"H{h_int}",
+                brand="Cơ điện Tuấn Anh",
+                unit="Cái",
+                quantity=float(total_splices),
+                unit_price=10000.0,
+                vat_rate=10.0,
+                line_total=float(total_splices * 10000),
+                match_status="exact",
+                match_score=100.0,
+                note="Tự tính: =SL_máng / 2.5 × 2",
+            )
+        )
+        output.append(
+            DraftQuoteItem(
+                sheet_name=sheet_name,
+                price_item_id=None,
+                item_code="OC-BO-M6",
+                raw_text="Tự sinh theo số lượng thanh nối",
+                name="Ecu + bulong",
+                spec="M6 mạ kẽm",
+                brand="Việt Nam",
+                unit="Bộ",
+                quantity=float(bolts_qty),
+                unit_price=700.0,
+                vat_rate=8.0,
+                line_total=float(bolts_qty * 700),
+                match_status="exact",
+                match_score=100.0,
+                note="Tự tính: =SL_nối × 6 (Thuế GTGT 8%)",
+            )
+        )
+
+    return output

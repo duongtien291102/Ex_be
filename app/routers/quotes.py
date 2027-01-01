@@ -29,7 +29,7 @@ from app.services.auth_service import get_current_user, log_audit, require_admin
 from app.services.excel_service import export_quote_to_xlsx, fill_existing_workbook_xlsx
 from app.services.matcher_service import match_extracted_items
 from app.services.pricing_service import calculate_quote
-from app.services.v6_pricing_service import get_or_create_pricing_config
+from app.services.v6_pricing_service import generate_auto_accessories, get_or_create_pricing_config
 
 router = APIRouter(prefix="/api/quotes", tags=["Quotes (Báo giá AI)"])
 
@@ -225,6 +225,24 @@ def recalculate_draft(
     return RecalculateResponse(items=items, summary=summary)
 
 
+@router.post("/auto-accessories", response_model=RecalculateResponse)
+def auto_accessories_endpoint(
+    payload: RecalculateRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Tự động thêm dòng Nối (=SL/2.5*2, VAT 10%) và Ecu + bulong M6 (=SL_nối*6, VAT 8%) cho các dòng thang/máng cáp."""
+    cfg = get_or_create_pricing_config(db)
+    length_m = max((cfg.default_length_mm or 2500.0) / 1000.0, 0.5)
+    with_acc = generate_auto_accessories(payload.items, default_length_m=length_m)
+    items, summary = calculate_quote(
+        with_acc,
+        discount_percent=payload.discount_percent,
+        vat_percent=payload.vat_percent,
+    )
+    return RecalculateResponse(items=items, summary=summary)
+
+
 @router.post("/export-draft")
 def export_draft_excel(
     payload: QuoteCreateRequest,
@@ -345,6 +363,7 @@ def save_quote(
                 unit=item.unit,
                 quantity=item.quantity,
                 unit_price=item.unit_price,
+                vat_rate=item.vat_rate if item.vat_rate is not None else summary.vat_percent,
                 line_total=item.line_total,
                 match_status=item.match_status,
                 match_score=item.match_score,
@@ -433,6 +452,7 @@ def update_quote(
                 unit=item.unit,
                 quantity=item.quantity,
                 unit_price=item.unit_price,
+                vat_rate=item.vat_rate if item.vat_rate is not None else summary.vat_percent,
                 line_total=item.line_total,
                 match_status=item.match_status,
                 match_score=item.match_score,
@@ -566,6 +586,7 @@ def export_saved_quote(
             unit=item.unit,
             quantity=item.quantity,
             unit_price=item.unit_price,
+            vat_rate=item.vat_rate,
             line_total=item.line_total,
             match_status=item.match_status if item.match_status in ("exact", "suggested", "unmatched") else "unmatched",
             match_score=item.match_score,

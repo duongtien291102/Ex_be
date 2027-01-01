@@ -40,6 +40,11 @@ class UserUpdateRequest(BaseModel):
     new_password: str | None = Field(default=None, min_length=6, max_length=128)
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=6, max_length=128)
+
+
 class AuditLogOut(BaseModel):
     id: int
     quote_id: int | None
@@ -122,6 +127,7 @@ class DraftQuoteItem(BaseModel):
     unit: str = "Cái"
     quantity: float = Field(default=1.0, gt=0)
     unit_price: float = Field(default=0.0, ge=0)
+    vat_rate: float | None = Field(default=None, ge=0, le=100)
     line_total: float = 0.0
     match_status: Literal["exact", "suggested", "unmatched"] = "unmatched"
     match_score: float = 0.0
@@ -134,6 +140,8 @@ class QuoteSummaryNumbers(BaseModel):
     discount_percent: float
     discount_amount: float
     vat_percent: float
+    vat8_amount: float = 0.0
+    vat10_amount: float = 0.0
     vat_amount: float
     total_amount: float
 
@@ -201,6 +209,7 @@ class QuoteItemOut(BaseModel):
     unit: str
     quantity: float
     unit_price: float
+    vat_rate: float = 10.0
     line_total: float
     match_status: str
     match_score: float

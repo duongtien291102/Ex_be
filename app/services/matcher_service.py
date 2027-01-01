@@ -114,9 +114,9 @@ def match_extracted_items(
             for score, item in top_matches
         ]
 
-        # Nếu sản phẩm thuộc diện tính công thức Bao_gia_v6.0 (Máng/Thang/Phụ kiện/Vỏ tủ) và không có mã khớp tuyệt đối >= 95 trong kho
+        # Nếu sản phẩm thuộc diện tính công thức Bao_gia_v6.0 (Máng/Thang/Phụ kiện/Vỏ tủ/Combo nối+ốc) và không có mã khớp tuyệt đối >= 97 trong kho
         v6_hit = v6_map.get(idx)
-        if v6_hit and explicit_price is None and (not top_matches or top_matches[0][0] < 95.0):
+        if v6_hit and explicit_price is None and (not top_matches or top_matches[0][0] < 97.0):
             results.append(
                 DraftQuoteItem(
                     sheet_name=sheet_name,
@@ -129,6 +129,7 @@ def match_extracted_items(
                     unit=raw_unit or v6_hit.recommended_unit or "Cái",
                     quantity=qty,
                     unit_price=v6_hit.unit_price,
+                    vat_rate=v6_hit.vat_rate,
                     line_total=round(qty * v6_hit.unit_price, 2),
                     match_status="exact",
                     match_score=96.0,
@@ -141,6 +142,7 @@ def match_extracted_items(
         if top_matches and top_matches[0][0] >= 78.0:
             best_score, best = top_matches[0]
             price_to_use = explicit_price if explicit_price is not None else best.unit_price
+            inferred_vat = 8.0 if best.code.startswith("OC-") else None
             results.append(
                 DraftQuoteItem(
                     sheet_name=sheet_name,
@@ -153,6 +155,7 @@ def match_extracted_items(
                     unit=best.unit or raw_unit,
                     quantity=qty,
                     unit_price=price_to_use,
+                    vat_rate=inferred_vat,
                     line_total=round(qty * price_to_use, 2),
                     match_status="exact",
                     match_score=best_score,

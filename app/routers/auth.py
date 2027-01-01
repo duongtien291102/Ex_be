@@ -5,6 +5,7 @@ from app.database import get_db
 from app.models import AuditLog, User
 from app.schemas import (
     AuditLogOut,
+    ChangePasswordRequest,
     LoginRequest,
     LoginResponse,
     UserCreateRequest,
@@ -45,6 +46,40 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 @router.get("/me", response_model=UserOut)
 def get_me(current_user: User = Depends(get_current_user)):
     return current_user
+
+
+@router.post("/change-password")
+def change_own_password(
+    payload: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không đúng.")
+    current_user.password_hash = hash_password(payload.new_password)
+    log_audit(db, current_user, "change_password", f"Tài khoản '{current_user.username}' tự đổi mật khẩu")
+    db.commit()
+    return {"updated": True}
+
+
+@router.delete("/me")
+def delete_own_account(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Xóa/vô hiệu hóa tài khoản cá nhân theo quy định Apple App Store (Guideline 5.1.1(v)) và Google Play."""
+    if current_user.role == "admin":
+        active_admins = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).count()
+        if active_admins <= 1:
+            raise HTTPException(
+                status_code=400,
+                detail="Không thể xóa tài khoản Admin tổng duy nhất của hệ thống.",
+            )
+    username = current_user.username
+    log_audit(db, current_user, "delete_account", f"Người dùng '{username}' yêu cầu xóa tài khoản cá nhân")
+    db.delete(current_user)
+    db.commit()
+    return {"deleted": True, "username": username}
 
 
 @router.get("/users", response_model=list[UserOut])

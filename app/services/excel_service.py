@@ -428,16 +428,32 @@ def _populate_tuan_anh_sheet(
     grand_row = sum_row + 3
 
     ws.cell(row=sum_row, column=7, value=f"=SUM(G{start_row}:G{end_row})" if items else 0).number_format = "#,##0"
-    if abs(vat_percent - 8.0) < 0.01:
-        ws.cell(row=vat8_row, column=7, value=f"=ROUND(G{sum_row}*0.08,0)").number_format = "#,##0"
-        ws.cell(row=vat10_row, column=7, value=0).number_format = "#,##0"
-    elif vat_percent <= 0:
-        ws.cell(row=vat8_row, column=7, value=0).number_format = "#,##0"
-        ws.cell(row=vat10_row, column=7, value=0).number_format = "#,##0"
-    else:
-        ws.cell(row=vat8_row, column=7, value=0).number_format = "#,##0"
-        ws.cell(row=vat10_row, column=7, value=f"=ROUND(G{sum_row}*{vat_percent / 100.0},0)").number_format = "#,##0"
 
+    rows_8: list[str] = []
+    rows_10: list[str] = []
+    for idx, item in enumerate(items, start=1):
+        r = start_row + idx - 1
+        rate = item.vat_rate if item.vat_rate is not None else vat_percent
+        if abs(rate - 8.0) < 0.01:
+            rows_8.append(f"G{r}")
+        elif rate > 0:
+            rows_10.append(f"G{r}")
+
+    def _sum_expr(cells: list[str]) -> str:
+        if not cells:
+            return ""
+        if len(cells) == len(items):
+            return f"G{sum_row}"
+        if len(cells) <= 12:
+            return "+".join(cells) if len(cells) == 1 else f"({'+'.join(cells)})"
+        return f"SUM({','.join(cells)})"
+
+    expr8 = _sum_expr(rows_8)
+    expr10 = _sum_expr(rows_10)
+    tax10_mult = 0.1 if (vat_percent in (0, 8, 10)) else (vat_percent / 100.0)
+
+    ws.cell(row=vat8_row, column=7, value=f"=ROUND({expr8}*0.08,0)" if expr8 else 0).number_format = "#,##0"
+    ws.cell(row=vat10_row, column=7, value=f"=ROUND({expr10}*{tax10_mult:g},0)" if expr10 else 0).number_format = "#,##0"
     ws.cell(row=grand_row, column=7, value=f"=G{sum_row}+G{vat8_row}+G{vat10_row}").number_format = "#,##0"
 
     return {"sum_row": sum_row, "vat8_row": vat8_row, "vat10_row": vat10_row, "grand_row": grand_row}
